@@ -5,3 +5,11 @@ port = 10000
 [browser]
 serverAddress = "0.0.0.0"
 serverPort = 10000
+
+[theme]
+base = "light"
+primaryColor = "#B14E00"
+backgroundColor = "#FBFAF7"
+secondaryBackgroundColor = "#F1EDE5"
+textColor = "#2F2D2B"
+headingFont = "serif"
