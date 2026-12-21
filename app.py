@@ -1,44 +1,76 @@
-import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-# load and prepare the data (same steps as in notebooks/EDA.ipynb)
-df = pd.read_csv('vehicles_us.csv')
-df['is_4wd'] = df['is_4wd'].fillna(0).astype(int)
-df['paint_color'] = df['paint_color'].fillna('unknown')
-df['date_posted'] = pd.to_datetime(df['date_posted'])
-df['manufacturer'] = df['model'].str.split().str[0]
-df['car_age'] = df['date_posted'].dt.year - df['model_year']
+from car_data import (
+    CONDITION_COLORS,
+    CONDITION_ORDER,
+    FUEL_COLORS,
+    FUEL_ORDER,
+    count_missing,
+    filter_ads,
+    load_ads,
+)
 
-upper_price = df['price'].quantile(0.99)
+# one order and one color per category, used by every chart
+CATEGORY_ORDERS = {'condition': CONDITION_ORDER, 'fuel': FUEL_ORDER}
+CATEGORY_COLORS = {'condition': CONDITION_COLORS, 'fuel': FUEL_COLORS}
+
+
+@st.cache_data
+def get_ads():
+    return load_ads()
+
+
+def missing_note(ads, columns, what):
+    """Says how many of the selected ads a chart can't show."""
+    missing = count_missing(ads, columns)
+    if missing:
+        st.caption(
+            f'{len(ads) - missing:,} of {len(ads):,} ads plotted. '
+            f'{missing:,} have no {what} and are left out of this chart.'
+        )
+
+
+df = get_ads()
 
 st.header('Used car sales ads dashboard')
 st.write(
-    'Explore about 51,500 used car ads: what the cars cost, how price relates to mileage, '
+    f'Explore {len(df):,} used car ads: what the cars cost, how price relates to mileage, '
     'and how long ads stay up. Pick a vehicle type and use the checkboxes to change the charts.'
 )
 
-# data viewer
-if st.checkbox('Show the first 100 ads'):
-    st.dataframe(df.head(100))
-
-# filters shared by the charts below
+# filters shared by everything below
 vehicle_types = ['all types'] + sorted(df['type'].unique())
 selected_type = st.selectbox('Vehicle type', vehicle_types)
 
 hide_extremes = st.checkbox('Hide extreme prices (under 100 USD or in the top 1%)', value=True)
 
-df_view = df.copy()
-if selected_type != 'all types':
-    df_view = df_view[df_view['type'] == selected_type]
-if hide_extremes:
-    df_view = df_view[(df_view['price'] >= 100) & (df_view['price'] <= upper_price)]
+df_view = filter_ads(
+    df,
+    vehicle_type=None if selected_type == 'all types' else selected_type,
+    hide_extremes=hide_extremes,
+)
 
-st.write(f'Ads shown: {len(df_view)}')
+st.write(f'Ads selected: {len(df_view):,} of {len(df):,}')
+
+# data viewer
+if st.checkbox('Show the first 100 selected ads'):
+    st.dataframe(df_view.head(100))
+
+if df_view.empty:
+    st.info('No ads match these filters.')
+    st.stop()
 
 # histogram: price
 st.subheader('Price distribution by condition')
-fig_price = px.histogram(df_view, x='price', nbins=60, color='condition')
+fig_price = px.histogram(
+    df_view,
+    x='price',
+    nbins=60,
+    color='condition',
+    category_orders=CATEGORY_ORDERS,
+    color_discrete_map=CONDITION_COLORS,
+)
 fig_price.update_layout(xaxis_title='price (USD)', yaxis_title='number of ads')
 st.plotly_chart(fig_price)
 
@@ -47,9 +79,18 @@ st.subheader('Price vs odometer reading')
 color_by_fuel = st.checkbox('Color points by fuel type instead of condition')
 color_column = 'fuel' if color_by_fuel else 'condition'
 
-fig_scatter = px.scatter(df_view, x='odometer', y='price', color=color_column, opacity=0.4)
+fig_scatter = px.scatter(
+    df_view,
+    x='odometer',
+    y='price',
+    color=color_column,
+    opacity=0.4,
+    category_orders=CATEGORY_ORDERS,
+    color_discrete_map=CATEGORY_COLORS[color_column],
+)
 fig_scatter.update_layout(xaxis_title='odometer (miles)', yaxis_title='price (USD)')
 st.plotly_chart(fig_scatter)
+missing_note(df_view, ['odometer'], 'odometer reading')
 
 # histogram: listing time
 st.subheader('How long ads stay up')
