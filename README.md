@@ -1,22 +1,33 @@
-# Used car sales ads dashboard
+# What were used cars listed for?
 
-A Streamlit dashboard for exploring 51,525 used car ads from the US: what the cars cost, how price changes with condition and mileage, and how long ads stay up.
+A Streamlit dashboard over 51,525 US used car ads posted from May 2018 through April 2019. It answers three questions about the ads you select: what sellers were asking, how asking prices vary with mileage, and how long listings stayed online.
 
 **Live app:** https://car-sales-dashboard-vpkd.onrender.com
 
-It is the Sprint 4 project (Software Development Tools) of TripleTen's Data Scientist program. The brief and the dataset (`vehicles_us.csv`) come from the course.
+It is the Sprint 4 project (Software Development Tools) of TripleTen's Data Scientist program. The brief and the dataset (`vehicles_us.csv`) come from the course. The page was redesigned after the course project; the data preparation is the same.
 
 The app runs on Render's free plan, which puts it to sleep when nobody uses it. The first visit after a pause can take up to a minute while it wakes up.
 
+## What the figures are
+
+- **Asking prices, not sale prices.** The data is ads. It doesn't say what a car sold for, or whether it sold.
+- **One period.** The ads were posted between May 1, 2018 and April 19, 2019. Nothing here describes today's market.
+- **Comparisons, not causes.** Cars with more miles are also older, so the mileage section compares groups of ads and says so.
+
 ## What the dashboard shows
 
-- **Filters:** a vehicle type selector and a checkbox that hides extreme prices (under 100 USD, mostly placeholder prices, or in the top 1%). Both apply to everything below them, and the page says how many ads are selected.
-- **Data viewer:** a checkbox shows the first 100 of the selected ads.
-- **Price distribution by condition:** a histogram of prices, colored by the car's condition.
-- **Price vs odometer reading:** a scatter plot. A checkbox switches the colors from condition to fuel type. Ads without an odometer reading can't be plotted, and the caption under the chart says how many are left out (7,689 of the 50,147 ads selected by default).
-- **How long ads stay up:** a histogram of the number of days each ad was listed, with the median.
+- **Filters:** vehicle type chips and a switch that hides extreme prices (under 100 USD, mostly placeholder prices, or in the top 1%). Both apply to everything below them.
+- **Summary row:** ads selected, median asking price, median odometer reading and median days listed.
+- **What were sellers asking?** A sentence with the median and the middle half of asking prices, then a histogram stacked by the condition stated in the ad.
+- **How do asking prices vary by mileage?** The median asking price of ads under 50,000 miles and of ads at 150,000 miles or more, with the median model year of each group. The chart shows the median and the middle half of asking prices for each 25,000-mile band. A second view plots the individual ads, colored by condition or fuel type.
+- **How long did listings stay online?** The median and the 90th percentile of days listed, and a histogram.
+- **The ads themselves:** a checkbox shows the first 100 of the selected ads.
 
-Each condition and fuel type keeps the same color and the same place in the legend whatever the filters are.
+The mileage charts stop at 300,000 miles by default. That view holds 99.3% of the ads that have an odometer reading (42,172 of 42,458 with the default filters), and a switch brings in the rest. The caption under the chart always says how many ads are plotted, how many have no odometer reading (7,689 of 50,147 by default) and how many are outside the view.
+
+A median is only shown for a group of 20 ads or more. With fewer, the page says how many ads there are instead of giving a number, and below 100 selected ads it warns that every figure rests on few ads. Buses, with 24 ads, are the case to try.
+
+Each condition and fuel type keeps the same color and the same order whatever the filters are. The charts don't zoom, so the page scrolls normally on a phone.
 
 The analysis behind the dashboard is in [notebooks/EDA.ipynb](notebooks/EDA.ipynb): data quality checks, the fixes applied (missing `is_4wd` values mean "no", missing paint colors become `unknown`), and charts of price, mileage, age and listing time.
 
@@ -24,7 +35,7 @@ The analysis behind the dashboard is in [notebooks/EDA.ipynb](notebooks/EDA.ipyn
 
 - Python 3.14
 - pandas for loading and preparing the data
-- Plotly Express for the charts
+- Plotly for the charts
 - Streamlit for the web app
 - pytest for the tests
 - Render for hosting
@@ -33,13 +44,14 @@ The analysis behind the dashboard is in [notebooks/EDA.ipynb](notebooks/EDA.ipyn
 
 ```
 README.md
-app.py                  the Streamlit app: layout and charts
-car_data.py             loading, preparing and filtering the ads
-test_car_data.py        tests for car_data.py and a run of the whole app
+app.py                  the Streamlit page: layout, filters and text
+car_data.py             loading, preparing and filtering the ads, and the figures and sentences on the page
+charts.py               the Plotly charts
+test_car_data.py        tests for the calculations, the sentences, the charts and runs of the whole app
 vehicles_us.csv         the dataset
 requirements.txt        Python packages with pinned versions
 .python-version         Python version used on Render
-.streamlit/config.toml  Streamlit server settings for Render
+.streamlit/config.toml  Streamlit server settings for Render and the page theme
 notebooks/EDA.ipynb     exploratory data analysis
 ```
 
@@ -79,4 +91,4 @@ pip install pytest
 pytest
 ```
 
-The tests cover the data preparation, the filters and the counts of ads left out of a chart, and they run the whole app once to check that it starts without errors.
+The tests cover the data preparation, the filters, the counts of ads left out of a chart, the figures and sentences on the page (including selections with few ads, no odometer readings or an empty comparison group) and the charts. Two tests run the whole app and switch its controls. A GitHub Actions workflow runs them on every pull request.

@@ -67,3 +67,177 @@ def filter_ads(ads, vehicle_type=None, hide_extremes=True):
 def count_missing(ads, columns):
     """Number of ads a chart leaves out because any of its columns is missing."""
     return int(ads[columns].isna().any(axis=1).sum())
+
+
+# --- figures and sentences shown on the page ---
+
+# The mileage charts stop at this odometer reading unless the full range is asked for
+MILEAGE_VIEW_LIMIT = 300_000
+# Width of the bands in the chart of median price by mileage
+MILEAGE_BAND = 25_000
+# A median from fewer ads than this is not shown
+MIN_GROUP_SIZE = 20
+# Below this many selected ads the page warns that its figures rest on few ads
+SMALL_SELECTION = 100
+# The mileage comparison in the text: ads under LOW_MILEAGE against ads at HIGH_MILEAGE or more
+LOW_MILEAGE = 50_000
+HIGH_MILEAGE = 150_000
+
+
+def posting_period(ads):
+    """First and last day on which an ad in the table was posted."""
+    return ads['date_posted'].min(), ads['date_posted'].max()
+
+
+def _median(values):
+    """Median of the values that aren't missing, or None when there are none."""
+    values = values.dropna()
+    return None if values.empty else float(values.median())
+
+
+def summarize(ads):
+    """The four numbers in the summary row. A median is None when no ad has the value."""
+    return {
+        'ads': len(ads),
+        'median_price': _median(ads['price']),
+        'median_odometer': _median(ads['odometer']),
+        'with_odometer': int(ads['odometer'].notna().sum()),
+        'median_days_listed': _median(ads['days_listed']),
+    }
+
+
+def mileage_view(ads, full_range=False):
+    """Ads the mileage charts can show, and a count of the ones they leave out.
+
+    Ads without an odometer reading are always left out. Ads above
+    MILEAGE_VIEW_LIMIT are left out unless full_range is True.
+    """
+    with_reading = ads[ads['odometer'].notna()]
+    over_limit = with_reading['odometer'] > MILEAGE_VIEW_LIMIT
+    plotted = with_reading if full_range else with_reading[~over_limit]
+    counts = {
+        'selected': len(ads),
+        'no_odometer': len(ads) - len(with_reading),
+        'over_limit': int(over_limit.sum()),
+        'plotted': len(plotted),
+    }
+    return plotted, counts
+
+
+def median_price_by_mileage(ads, full_range=False):
+    """Median asking price and middle half of prices per mileage band.
+
+    Bands are MILEAGE_BAND miles wide up to MILEAGE_VIEW_LIMIT. With full_range,
+    one more band holds every ad above the limit. `enough` is False for a band
+    with fewer than MIN_GROUP_SIZE ads, whose median should not be shown.
+    """
+    plotted, _ = mileage_view(ads, full_range)
+    last_band = MILEAGE_VIEW_LIMIT // MILEAGE_BAND - 1
+    # an odometer reading of exactly the limit belongs to the last regular band
+    band = (plotted['odometer'] // MILEAGE_BAND).clip(upper=last_band).astype(int)
+    band = band.where(plotted['odometer'] <= MILEAGE_VIEW_LIMIT, last_band + 1)
+
+    rows = []
+    for number in range(last_band + 2 if full_range else last_band + 1):
+        prices = plotted.loc[band == number, 'price']
+        start = number * MILEAGE_BAND
+        over = number > last_band
+        rows.append({
+            'band_start': start,
+            'band_middle': start + MILEAGE_BAND / 2,
+            'label': f'over {MILEAGE_VIEW_LIMIT:,} miles' if over
+                     else f'{start:,} to {start + MILEAGE_BAND:,} miles',
+            'ads': len(prices),
+            'median_price': prices.median() if len(prices) else None,
+            'q1': prices.quantile(0.25) if len(prices) else None,
+            'q3': prices.quantile(0.75) if len(prices) else None,
+            'enough': len(prices) >= MIN_GROUP_SIZE,
+        })
+    return pd.DataFrame(rows)
+
+
+def compare_low_and_high_mileage(ads):
+    """Ads under LOW_MILEAGE miles against ads at HIGH_MILEAGE miles or more.
+
+    For each group: the number of ads, the median asking price and the median
+    model year. The medians are None when the group has fewer than MIN_GROUP_SIZE ads.
+    """
+    groups = {
+        'low': ads[ads['odometer'] < LOW_MILEAGE],
+        'high': ads[ads['odometer'] >= HIGH_MILEAGE],
+    }
+    result = {}
+    for name, group in groups.items():
+        enough = len(group) >= MIN_GROUP_SIZE
+        result[f'{name}_ads'] = len(group)
+        result[f'{name}_median_price'] = _median(group['price']) if enough else None
+        result[f'{name}_median_year'] = _median(group['model_year']) if enough else None
+    return result
+
+
+def _usd(amount):
+    return f'${amount:,.0f}'
+
+
+def _ads_label(vehicle_type):
+    return 'ads' if vehicle_type is None else f'{vehicle_type} ads'
+
+
+def describe_prices(ads, vehicle_type=None):
+    """One or two sentences on what the selected ads asked."""
+    label = _ads_label(vehicle_type)
+    if ads.empty:
+        return f'No {label} are selected.'
+    if len(ads) < MIN_GROUP_SIZE:
+        return (f'Only {len(ads)} {label} are selected, too few for a typical price. '
+                f"They asked between {_usd(ads['price'].min())} and {_usd(ads['price'].max())}.")
+    q1, median, q3 = ads['price'].quantile([0.25, 0.5, 0.75])
+    return (f'Half of the {len(ads):,} {label} asked {_usd(median)} or less. '
+            f'The middle half asked between {_usd(q1)} and {_usd(q3)}.')
+
+
+def _too_few(count, what):
+    """Says that a group has too few ads for a median."""
+    if count == 0:
+        return f'No ads show {what}.'
+    if count == 1:
+        return f'Only 1 ad shows {what}, too few for a median.'
+    return f'Only {count} ads show {what}, too few for a median.'
+
+
+def describe_mileage(ads):
+    """Sentences comparing asking prices at low and high mileage, without claiming a cause."""
+    if ads['odometer'].notna().sum() == 0:
+        return 'None of the selected ads has an odometer reading, so there is nothing to compare.'
+    groups = compare_low_and_high_mileage(ads)
+    low, high = groups['low_median_price'], groups['high_median_price']
+    low_text = f'under {LOW_MILEAGE:,} miles'
+    high_text = f'{HIGH_MILEAGE:,} miles or more'
+    if low is None and high is None:
+        return (f"Too few of these ads show {low_text} ({groups['low_ads']}) or {high_text} "
+                f"({groups['high_ads']}) to compare the two groups.")
+    if high is None:
+        return f"Ads showing {low_text} asked a median of {_usd(low)}. {_too_few(groups['high_ads'], high_text)}"
+    if low is None:
+        return f"Ads showing {high_text} asked a median of {_usd(high)}. {_too_few(groups['low_ads'], low_text)}"
+    text = (f'Ads showing {low_text} asked a median of {_usd(low)}. '
+            f'Ads showing {high_text} asked a median of {_usd(high)}.')
+    low_year, high_year = groups['low_median_year'], groups['high_median_year']
+    if low_year is not None and high_year is not None and low_year != high_year:
+        text += (f' Mileage is not the only difference between the two groups: their median '
+                 f'model years are {low_year:.0f} and {high_year:.0f}.')
+    return text
+
+
+def describe_days_listed(ads, vehicle_type=None):
+    """One or two sentences on how long the selected ads were online."""
+    label = _ads_label(vehicle_type)
+    if ads.empty:
+        return f'No {label} are selected.'
+    if len(ads) < MIN_GROUP_SIZE:
+        return (f'Only {len(ads)} {label} are selected, too few for a typical listing time. '
+                f"They were online for {ads['days_listed'].min():.0f} to {ads['days_listed'].max():.0f} days.")
+    median = ads['days_listed'].median()
+    long = ads['days_listed'].quantile(0.9)
+    return (f'Half of the {label} were online for {median:.0f} days or less, '
+            f'and one in ten for {long:.0f} days or more.')
