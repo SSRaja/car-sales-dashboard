@@ -2,6 +2,8 @@
 
 A web dashboard for exploring about 51,500 used car ads from the US (`vehicles_us.csv`). It shows what the cars cost, how price changes with condition and mileage, and how long ads stay up.
 
+The dataset comes from the TripleTen Data Scientist course.
+
 **Live app:** https://car-sales-dashboard-vpkd.onrender.com
 
 The app runs on Render's free plan, which puts it to sleep when nobody uses it. If the page is slow to load, wait a minute and refresh.
