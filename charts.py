@@ -7,7 +7,7 @@ from car_data import MILEAGE_BAND, MILEAGE_VIEW_LIMIT, median_price_by_mileage
 # one look for every chart on the page
 PAPER = '#FBFAF7'
 INK = '#2F2D2B'
-MUTED = '#6F6A63'
+MUTED = '#5C5750'
 GRID = '#E7E2D9'
 AXIS = '#BDB6AA'
 ACCENT = '#D55E00'
@@ -80,39 +80,50 @@ def price_histogram(ads, order, colors):
 def mileage_bands(ads, full_range=False):
     """Median asking price per mileage band, with the middle half of prices as a bar.
 
-    Returns None when no band has enough ads for a median.
+    Only bands with enough ads are drawn. The line breaks where a band is not
+    drawn, so it never runs through a band without a median. Returns None when
+    no band has enough ads.
     """
     bands = median_price_by_mileage(ads, full_range)
-    bands = bands[bands['enough']].copy()
-    if bands.empty:
+    if not bands['enough'].any():
         return None
     # the band above the view limit is drawn one step to the right of the others
     over = bands['band_start'] >= MILEAGE_VIEW_LIMIT
     bands['x'] = bands['band_middle'].where(~over, MILEAGE_VIEW_LIMIT + 1.5 * MILEAGE_BAND)
-    details = bands[['label', 'ads', 'q1', 'q3']].to_numpy()
+    drawn = bands[bands['enough']]
 
     fig = go.Figure()
     fig.add_trace(go.Bar(
-        x=bands['x'], y=bands['q3'] - bands['q1'], base=bands['q1'], width=MILEAGE_BAND * 0.82,
+        x=drawn['x'], y=drawn['q3'] - drawn['q1'], base=drawn['q1'], width=MILEAGE_BAND * 0.82,
         marker_color=ACCENT_SOFT, hoverinfo='skip',
     ))
+    # every band keeps its place on the line; a band that is not drawn has no value there,
+    # and connectgaps=False leaves the line open at that place
+    medians = bands['median_price'].where(bands['enough'])
     fig.add_trace(go.Scatter(
-        x=bands['x'], y=bands['median_price'], mode='lines+markers',
+        x=bands['x'], y=medians, mode='lines+markers', connectgaps=False,
         line=dict(color=ACCENT, width=2), marker=dict(color=ACCENT, size=9),
-        customdata=details,
+        customdata=bands[['label', 'ads', 'q1', 'q3']].to_numpy(),
         hovertemplate=('%{customdata[0]}<br>median asking price $%{y:,.0f}<br>'
                        'middle half $%{customdata[2]:,.0f} to $%{customdata[3]:,.0f}<br>'
                        '%{customdata[1]:,} ads<extra></extra>'),
     ))
-    # the first and last medians are written on the chart
-    for row, anchor in ((bands.iloc[0], 'left'), (bands.iloc[-1], 'right')):
+    # The first and last medians are written on the chart: the first above its point, the
+    # last to the right of its point, or above it when the point is at the edge of the chart.
+    last_x = bands['x'].iloc[-1]
+    first, last = drawn.iloc[0], drawn.iloc[-1]
+    fig.add_annotation(
+        text=f"${first['median_price']:,.0f}", x=first['x'], y=first['median_price'],
+        xanchor='left', yanchor='bottom', yshift=10, showarrow=False, font=dict(size=13, color=INK),
+    )
+    if len(drawn) > 1:
+        at_edge = last['x'] >= last_x
         fig.add_annotation(
-            text=f"${row['median_price']:,.0f}", x=row['x'], y=row['median_price'],
-            xanchor=anchor, yanchor='bottom', yshift=10, showarrow=False,
-            font=dict(size=13, color=INK),
+            text=f"${last['median_price']:,.0f}", x=last['x'], y=last['median_price'],
+            xanchor='right' if at_edge else 'left', yanchor='bottom' if at_edge else 'middle',
+            xshift=0 if at_edge else 12, yshift=10 if at_edge else 0,
+            showarrow=False, font=dict(size=13, color=INK),
         )
-        if len(bands) == 1:
-            break
 
     _style(fig, 'odometer reading (miles)', 'asking price')
     ticks = list(range(0, MILEAGE_VIEW_LIMIT + 1, 50_000))

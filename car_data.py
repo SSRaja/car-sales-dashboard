@@ -75,7 +75,9 @@ def count_missing(ads, columns):
 MILEAGE_VIEW_LIMIT = 300_000
 # Width of the bands in the chart of median price by mileage
 MILEAGE_BAND = 25_000
-# A median from fewer ads than this is not shown
+# A display rule, not a statistical one. A median can be calculated from any number of
+# ads, but the page shows one only for a group of this many ads or more, so that a
+# handful of ads doesn't decide a figure or a point on a chart.
 MIN_GROUP_SIZE = 20
 # Below this many selected ads the page warns that its figures rest on few ads
 SMALL_SELECTION = 100
@@ -156,6 +158,26 @@ def median_price_by_mileage(ads, full_range=False):
     return pd.DataFrame(rows)
 
 
+def mileage_band_counts(ads, full_range=False):
+    """Where every selected ad ends up in the chart of medians by mileage band.
+
+    The four groups add up to the selected ads: no odometer reading, a reading
+    outside the displayed range, a band with fewer than MIN_GROUP_SIZE ads (not
+    drawn), and the ads behind the medians that are drawn.
+    """
+    _, view = mileage_view(ads, full_range)
+    bands = median_price_by_mileage(ads, full_range)
+    small = (bands['ads'] > 0) & ~bands['enough']
+    return {
+        'selected': view['selected'],
+        'no_odometer': view['no_odometer'],
+        'outside_range': 0 if full_range else view['over_limit'],
+        'in_small_bands': int(bands.loc[small, 'ads'].sum()),
+        'small_bands': int(small.sum()),
+        'represented': int(bands.loc[bands['enough'], 'ads'].sum()),
+    }
+
+
 def compare_low_and_high_mileage(ads):
     """Ads under LOW_MILEAGE miles against ads at HIGH_MILEAGE miles or more.
 
@@ -183,26 +205,28 @@ def _ads_label(vehicle_type):
     return 'ads' if vehicle_type is None else f'{vehicle_type} ads'
 
 
+def _plural(count, one, many):
+    return one if count == 1 else many
+
+
 def describe_prices(ads, vehicle_type=None):
     """One or two sentences on what the selected ads asked."""
     label = _ads_label(vehicle_type)
     if ads.empty:
         return f'No {label} are selected.'
     if len(ads) < MIN_GROUP_SIZE:
-        return (f'Only {len(ads)} {label} are selected, too few for a typical price. '
-                f"They asked between {_usd(ads['price'].min())} and {_usd(ads['price'].max())}.")
+        return (f"Only {len(ads)} {label} {_plural(len(ads), 'is', 'are')} selected, so no median is shown. "
+                f"The asking prices run from {_usd(ads['price'].min())} to {_usd(ads['price'].max())}.")
     q1, median, q3 = ads['price'].quantile([0.25, 0.5, 0.75])
     return (f'Half of the {len(ads):,} {label} asked {_usd(median)} or less. '
             f'The middle half asked between {_usd(q1)} and {_usd(q3)}.')
 
 
-def _too_few(count, what):
-    """Says that a group has too few ads for a median."""
+def _no_median(count, what):
+    """Says that a group is smaller than the page asks for before showing a median."""
     if count == 0:
         return f'No ads show {what}.'
-    if count == 1:
-        return f'Only 1 ad shows {what}, too few for a median.'
-    return f'Only {count} ads show {what}, too few for a median.'
+    return f"Only {count} {_plural(count, 'ad shows', 'ads show')} {what}, so no median is shown for them."
 
 
 def describe_mileage(ads):
@@ -214,12 +238,13 @@ def describe_mileage(ads):
     low_text = f'under {LOW_MILEAGE:,} miles'
     high_text = f'{HIGH_MILEAGE:,} miles or more'
     if low is None and high is None:
-        return (f"Too few of these ads show {low_text} ({groups['low_ads']}) or {high_text} "
-                f"({groups['high_ads']}) to compare the two groups.")
+        return (f'Neither group has the {MIN_GROUP_SIZE} ads this page asks for before it shows a median: '
+                f"{groups['low_ads']} {_plural(groups['low_ads'], 'ad shows', 'ads show')} {low_text} and "
+                f"{groups['high_ads']} {_plural(groups['high_ads'], 'shows', 'show')} {high_text}.")
     if high is None:
-        return f"Ads showing {low_text} asked a median of {_usd(low)}. {_too_few(groups['high_ads'], high_text)}"
+        return f"Ads showing {low_text} asked a median of {_usd(low)}. {_no_median(groups['high_ads'], high_text)}"
     if low is None:
-        return f"Ads showing {high_text} asked a median of {_usd(high)}. {_too_few(groups['low_ads'], low_text)}"
+        return f"Ads showing {high_text} asked a median of {_usd(high)}. {_no_median(groups['low_ads'], low_text)}"
     text = (f'Ads showing {low_text} asked a median of {_usd(low)}. '
             f'Ads showing {high_text} asked a median of {_usd(high)}.')
     low_year, high_year = groups['low_median_year'], groups['high_median_year']
@@ -235,9 +260,48 @@ def describe_days_listed(ads, vehicle_type=None):
     if ads.empty:
         return f'No {label} are selected.'
     if len(ads) < MIN_GROUP_SIZE:
-        return (f'Only {len(ads)} {label} are selected, too few for a typical listing time. '
+        return (f"Only {len(ads)} {label} {_plural(len(ads), 'is', 'are')} selected, so no median is shown. "
                 f"They were online for {ads['days_listed'].min():.0f} to {ads['days_listed'].max():.0f} days.")
     median = ads['days_listed'].median()
     long = ads['days_listed'].quantile(0.9)
     return (f'Half of the {label} were online for {median:.0f} days or less, '
             f'and one in ten for {long:.0f} days or more.')
+
+
+def _missing_and_outside(counts, outside, full_range):
+    """The parts of a mileage caption about ads with no reading or outside the view."""
+    parts = []
+    missing = counts['no_odometer']
+    if missing:
+        parts.append(f"{missing:,} {_plural(missing, 'has', 'have')} no odometer reading.")
+    if outside and not full_range:
+        with_reading = counts['selected'] - missing
+        parts.append(
+            f"{outside:,} {_plural(outside, 'shows', 'show')} more than {MILEAGE_VIEW_LIMIT:,} miles "
+            f"({outside / with_reading:.1%} of the ads with a reading) and "
+            f"{_plural(outside, 'is', 'are')} outside this view."
+        )
+    return parts
+
+
+def band_chart_caption(ads, full_range=False):
+    """Says how many selected ads the chart of medians represents and why the others are not in it."""
+    counts = mileage_band_counts(ads, full_range)
+    parts = [f"{counts['represented']:,} of {counts['selected']:,} selected ads are represented in this chart."]
+    parts += _missing_and_outside(counts, counts['outside_range'], full_range)
+    small = counts['in_small_bands']
+    if small:
+        bands = counts['small_bands']
+        parts.append(
+            f"{small:,} {_plural(small, 'is', 'are')} in {bands} mileage {_plural(bands, 'band', 'bands')} "
+            f"with fewer than {MIN_GROUP_SIZE} ads, which {_plural(bands, 'is', 'are')} not drawn."
+        )
+    return ' '.join(parts)
+
+
+def scatter_caption(ads, full_range=False):
+    """Says how many selected ads the chart of individual ads plots and why the others are not in it."""
+    _, counts = mileage_view(ads, full_range)
+    parts = [f"{counts['plotted']:,} of {counts['selected']:,} selected ads are plotted, one point each."]
+    parts += _missing_and_outside(counts, counts['over_limit'], full_range)
+    return ' '.join(parts)
